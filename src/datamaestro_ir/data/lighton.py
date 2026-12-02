@@ -4,12 +4,19 @@ from __future__ import annotations
 
 import logging
 import random
+from pathlib import Path
 from typing import Iterator, Optional
 
 from experimaestro import Meta, Param, field
 
 from datamaestro.definitions import datatags
-from .distillation import PointwiseDistillationSample
+from . import Topics
+from .base import IDRecord, IDTextRecord, ScoredDocument, SimpleTextItem
+from .distillation import (
+    ListwiseDistillationSample,
+    ListwiseDistillationSamples,
+    PointwiseDistillationSample,
+)
 from .huggingface import HuggingFacePointwiseDistillationSamples
 
 
@@ -163,3 +170,102 @@ class EmbeddingsPreTrainingSamples(HuggingFacePointwiseDistillationSamples):
             len(sample),
         )
         return threshold
+
+
+# ---- lightonai/embeddings-fine-tuning --------------------------------------
+
+
+def _iter_parquet_rows(paths: list[Path], columns: list[str], batch_size=10_000):
+    """Iterates over the rows (as tuples) of a list of parquet files"""
+    import pyarrow.parquet as pq
+
+    for path in paths:
+        parquet = pq.ParquetFile(path)
+        for batch in parquet.iter_batches(batch_size=batch_size, columns=columns):
+            yield from zip(*(batch.column(c).to_pylist() for c in columns))
+
+
+def embeddings_fine_tuning_docstore_iter(
+    paths: list[Path],
+) -> Iterator[tuple[dict[str, str], bytes]]:
+    """Iterates over the documents of ``lightonai/embeddings-fine-tuning``
+    (``document_id`` / ``document`` columns) for a
+    :class:`~datamaestro_ir.data.beir.BeirDocumentStore` (no title)"""
+    for doc_id, text in _iter_parquet_rows(paths, ["document_id", "document"]):
+        yield {"id": str(doc_id)}, ("\0" + text).encode("utf-8")
+
+
+class EmbeddingsFineTuningTopics(Topics):
+    """Queries of ``lightonai/embeddings-fine-tuning`` (``query_id`` /
+    ``query`` columns)"""
+
+    path: Meta[Path]
+
+    def iter(self) -> Iterator[IDTextRecord]:
+        for query_id, text in _iter_parquet_rows([self.path], ["query_id", "query"]):
+            yield {"id": str(query_id), "text_item": SimpleTextItem(text=text)}
+
+
+@datatags("fine-tuning", "hard negatives")
+class EmbeddingsFineTuningSamples(ListwiseDistillationSamples):
+    """Mined hard negatives of ``lightonai/embeddings-fine-tuning``
+
+    Each source row holds a query ID, the positive document ID followed by
+    2048 mined negatives, and their similarity with the query computed by
+    the mining model (gte-modernbert-base). **These are not teacher
+    (cross-encoder) scores.**
+
+    Samples are :class:`ListwiseDistillationSample` of IDs: the first
+    document is the positive one, followed by the negatives in mining
+    order; scores are the raw mining similarities.
+
+    Without filtering parameters, all the negatives are returned. The
+    dataset card recipe (nv-retrieve filtering) corresponds to
+    ``nv_threshold=0.99`` and ``num_negatives=50``.
+    """
+
+    paths: Meta[list[Path]]
+    """The parquet files (``scores`` subset)"""
+
+    nv_threshold: Param[Optional[float]] = field(default=None, ignore_default=True)
+    """If set, only keep negatives whose score is below ``nv_threshold``
+    times the score of the positive (false negative filtering)"""
+
+    num_negatives: Param[Optional[int]] = field(default=None, ignore_default=True)
+    """If set, keep (in mining order) the first ``num_negatives`` negatives
+    and skip queries with fewer negatives"""
+
+    def __iter__(self) -> Iterator[ListwiseDistillationSample]:
+        for row in _iter_parquet_rows(
+            self.paths, ["query_id", "document_ids", "scores"], batch_size=1_000
+        ):
+            sample = self._build_sample(*row)
+            if sample is not None:
+                yield sample
+
+    def _build_sample(
+        self, query_id, document_ids: list, scores: list[float]
+    ) -> Optional[ListwiseDistillationSample]:
+        assert len(document_ids) == len(scores), "documents and scores lengths differ"
+        positive_score = scores[0]
+
+        negatives = []
+        for doc_id, score in zip(document_ids[1:], scores[1:]):
+            if (
+                self.nv_threshold is not None
+                and score >= self.nv_threshold * positive_score
+            ):
+                continue
+            negatives.append(ScoredDocument(IDRecord(id=str(doc_id)), float(score)))
+            if self.num_negatives is not None and len(negatives) >= self.num_negatives:
+                break
+
+        if self.num_negatives is not None and len(negatives) < self.num_negatives:
+            return None
+
+        positive = ScoredDocument(
+            IDRecord(id=str(document_ids[0])), float(positive_score)
+        )
+        return ListwiseDistillationSample(
+            query=IDRecord(id=str(query_id)), documents=[positive] + negatives
+        )
