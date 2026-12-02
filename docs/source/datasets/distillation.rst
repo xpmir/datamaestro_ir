@@ -43,3 +43,5 @@ Listwise distillation datasets contain ranked lists of documents for each query,
 produced by a teacher model.
 
 .. dm:datasets:: com.github.webis-de.rank-distillm ir
+
+.. dm:datasets:: ai.lighton.embeddings_fine_tuning ir

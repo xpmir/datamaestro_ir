@@ -49,6 +49,7 @@ Dataset-specific Topics
 .. autoxpmconfig:: datamaestro_ir.data.lotte.LotteTopics
 .. autoxpmconfig:: datamaestro_ir.data.trec.TrecTopics
 .. autoxpmconfig:: datamaestro_ir.data.cord19.Topics
+.. autoxpmconfig:: datamaestro_ir.data.lighton.EmbeddingsFineTuningTopics
 
 Documents
 ---------
@@ -164,6 +165,7 @@ Config classes that stream teacher-scored samples:
 .. autoxpmconfig:: datamaestro_ir.data.huggingface.HuggingFacePointwiseDistillationSamples
 .. autoxpmconfig:: datamaestro_ir.data.huggingface.HuggingFaceListwiseDistillationSamples
 .. autoxpmconfig:: datamaestro_ir.data.lighton.EmbeddingsPreTrainingSamples
+.. autoxpmconfig:: datamaestro_ir.data.lighton.EmbeddingsFineTuningSamples
 
 Records yielded by the iterators above:
 
