@@ -9,7 +9,7 @@ from experimaestro import (
     Param,
     Annotated,
     pathgenerator,
-    Option,
+    Meta,
     tqdm,
 )
 import numpy as np
@@ -93,7 +93,7 @@ class ShuffledTrainingTripletsLines(Task):
     seed: Param[int]
     """The random seed"""
 
-    compressed: Option[bool] = field(default=True, ignore_default=True)
+    compressed: Meta[bool] = field(default=True, ignore_default=True)
     """Compress the output"""
 
     sample_rate: Param[float] = field(default=1.0, ignore_default=True)
