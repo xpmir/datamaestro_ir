@@ -528,13 +528,18 @@ class EmbeddingsFineTuningPointwiseSamples(
                 f"[{self.__class__.__name__}] Split '{self.name}' has {missing} missing rerank_scores"
             )
 
+        # large_string (64-bit offsets): the (n_docs × queries) documents of a split
+        # with long passages (trivia) exceed the 2 GiB of a 32-bit offset string chunk
+        query_col = query_col.cast(pa.large_string())
         table = pa.table(
             {
                 "query": pa.chunked_array(
                     [chunk for _ in range(n_docs) for chunk in query_col.chunks],
-                    type=query_col.type,
+                    type=pa.large_string(),
                 ),
-                "document": documents_table["document"].take(all_doc_indices),
+                "document": documents_table["document"]
+                .cast(pa.large_string())
+                .take(all_doc_indices),
                 "score": pa.chunked_array(
                     [chunk for col in per_doc_scores for chunk in col.chunks]
                 ).cast(pa.float32())
